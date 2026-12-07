@@ -78,3 +78,34 @@
   width : min(92vw, 92vh);
   height : min(92vw, 92vh);
 }
+
+/*
+  見出しの下の残りスペースいっぱいに文字を表示するページ用（others/tools.html など）．
+  <body class = "fullscreen-column"> の中に 見出し → <div class = "fullscreen-text"> の順で置く．
+*/
+
+/* ページ全体：画面の高さぴったりにして，見出しと本文を縦に並べる */
+.fullscreen-column {
+  margin : 0;
+  padding : 8px;
+  box-sizing : border-box;
+  height : 100vh;
+  display : flex;
+  flex-direction : column;
+}
+
+/* 見出しの下の残りスペースを全部使う．このスペースの大きさに合わせて文字サイズが決まる */
+.fullscreen-text {
+  flex : 1;
+  min-height : 0;
+  container-type : size;           /* 中の文字サイズを，この枠の幅・高さ基準(cqw / cqh)で決められるようにする */
+  display : flex;
+  justify-content : center;
+  align-items : center;
+  overflow : hidden;
+  font-weight : bold;
+  line-height : 1;
+  white-space : nowrap;
+  /* 2文字が横幅に収まる大きさ(47cqw)と，縦に収まる大きさ(95cqh)の小さいほう．文字数を変えたら 47 を (94 ÷ 文字数) に変える */
+  font-size : min(47cqw, 95cqh);
+}
