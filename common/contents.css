@@ -57,3 +57,24 @@
 .content-item:hover .content-title {
   color : #0284C7;
 }
+
+/*
+  ----- 全画面表示用 -----
+  アイコン1つだけを画面いっぱいに表示するページ用（others/link.html など）．
+  .content-icon と一緒に使うと，角丸・影・ホバー時の動きはそのまま引き継ぐ．
+*/
+
+/* ページ全体：余白をなくし，アイコンを画面の中央に置く */
+.fullscreen-page {
+  margin : 0;
+  height : 100vh;
+  display : flex;
+  justify-content : center;
+  align-items : center;
+}
+
+/* アイコンを画面の縦横の短いほうに合わせて最大化（影が切れないよう少しだけ余白を残す） */
+.content-icon.content-icon-full {
+  width : min(92vw, 92vh);
+  height : min(92vw, 92vh);
+}
