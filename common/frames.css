@@ -1,0 +1,19 @@
+/* 
+  ----- About -----
+  各ページで使う共通のCSSのうち，枠に関係するものを集めたファイルです．
+  ......たぶん．
+*/
+
+.frame-big-1 {
+  display : flex;
+  align-items : center;
+  gap : 16px;
+}
+
+.frame-big-1::before,
+.frame-big-1::after {
+  min-width : 24px;
+  border-top : 2px solid #0284C7;
+  flex : 1;
+  content : "";
+}

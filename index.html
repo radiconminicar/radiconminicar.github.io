@@ -1,23 +1,63 @@
 <!DOCTYPE html>
 <html>
   <head>
+    <meta charset="UTF-8">
+    <link rel="stylesheet" href="common/frames.css">
+    <link rel="stylesheet" href="common/contents.css">
     <title>
-      ホームページ
+      ラジコンミニカー
     </title>
   </head>
 
   <body>
-    <hl>
-      ホームページです。
-    </hl>
-    <p>
-      謎解きとか置けたらいいね．
-    </p>
+    <h1 class = "frame-big-1">
+      TOP
+    </h1>
 
     <p>
-    <a href="riddles/Blue_index.html">軽謎「Blue」</a>
-    <a href="riddles/Verse_index.html">軽謎「Verse」</a>
-    <a href="riddles/dark_index.html">軽謎「ダーク」</a>
+      そんのホームページへようこそ。
+      この世の全てを置いています。
     </p>
+
+    <h1 class = "frame-big-1">
+      CONTENTS
+    </h1>
+
+    <!--
+      コンテンツ一覧
+      1つのコンテンツ = <li> ～ </li> のまとまり．増やすときはこれをコピーする．
+        href : 飛び先のページ
+        src  : アイコン画像（正方形推奨）
+        alt  : 画像が表示できないときの代替テキスト
+    -->
+    <ul class = "contents-list">
+      <li>
+        <a class = "content-item" href = "others/under_construction.html">
+          <img class = "content-icon" src = "resources/contents-icon/riddle.gif" alt = "">
+          <span class = "content-title">Web謎</span>
+        </a>
+      </li>
+
+      <li>
+        <a class = "content-item" href = "others/under_construction.html">
+          <img class = "content-icon" src = "resources/contents-icon/LINE.gif" alt = "">
+          <span class = "content-title">LINE謎</span>
+        </a>
+      </li>
+
+      <li>
+        <a class = "content-item" href = "others/under_construction.html">
+          <img class = "content-icon" src = "resources/contents-icon/tools.gif" alt = "">
+          <span class = "content-title">ツール</span>
+        </a>
+      </li>
+
+      <li>
+        <a class = "content-item" href = "others/under_construction.html">
+          <img class = "content-icon" src = "resources/contents-icon/illust.gif" alt = "">
+          <span class = "content-title">イラスト</span>
+        </a>
+      </li>
+    </ul>
   </body>
 </html>

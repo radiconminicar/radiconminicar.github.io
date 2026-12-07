@@ -1,0 +1,59 @@
+/*
+  ----- About -----
+  トップページのコンテンツ一覧（角丸アイコン + タイトル）用のCSSです．
+*/
+
+/* 一覧全体：画面幅に合わせて自動で折り返し，中央揃えで並べる */
+.contents-list {
+  display : flex;
+  flex-wrap : wrap;                /* 入りきらなければ次の行へ */
+  justify-content : center;        /* 横方向の中央揃え */
+  align-items : flex-start;        /* 縦方向は上揃え（タイトルが2行になっても崩れない） */
+  gap : 24px 16px;
+  margin : 24px 0;
+  padding : 0;
+  list-style : none;
+}
+
+/* 各コンテンツの幅をそろえる */
+.contents-list > li {
+  width : 120px;
+}
+
+/* 1つのコンテンツ：アイコンの下にタイトル */
+.content-item {
+  display : flex;
+  flex-direction : column;
+  align-items : center;
+  gap : 8px;
+  color : inherit;
+  text-decoration : none;
+}
+
+/* 角丸アイコン */
+.content-icon {
+  width : 96px;
+  height : 96px;
+  border-radius : 22%;
+  object-fit : cover;              /* 正方形でない画像も中央で切り抜く */
+  background-color : #E0F2FE;      /* 画像がまだ無いときの下地 */
+  box-shadow : 0 2px 6px rgba(0, 0, 0, 0.15);
+  transition : transform 0.15s, box-shadow 0.15s;
+}
+
+/* タイトル */
+.content-title {
+  font-size : 14px;
+  text-align : center;
+  word-break : break-word;
+}
+
+/* マウスを乗せたとき，少し浮かせる */
+.content-item:hover .content-icon {
+  transform : translateY(-3px);
+  box-shadow : 0 6px 12px rgba(0, 0, 0, 0.2);
+}
+
+.content-item:hover .content-title {
+  color : #0284C7;
+}
