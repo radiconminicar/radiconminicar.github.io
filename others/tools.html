@@ -7,6 +7,37 @@
     <title>
       ツール
     </title>
+    <style>
+      /* スクロール・文字選択をさせない（ドラッグしたときに画面が動いたり選択されたりしないように） */
+      body {
+        overflow : hidden;
+        touch-action : none;
+        user-select : none;
+        -webkit-user-select : none;
+      }
+
+      /* 紐を描くキャンバス（画面全体に重ねる） */
+      #rope-canvas {
+        position : fixed;
+        left : 0;
+        top : 0;
+        width : 100vw;
+        height : 100vh;
+        pointer-events : none;
+      }
+
+      /* 「る」（JavaScriptで作る） */
+      .ru {
+        position : fixed;
+        left : 0;
+        top : 0;
+        line-height : 1;
+        text-align : center;
+        font-weight : bold;
+        pointer-events : none;
+        will-change : transform;
+      }
+    </style>
   </head>
 
   <body class = "fullscreen-column">
@@ -14,8 +45,452 @@
       TWO "RU"S
     </h1>
 
-    <div class = "fullscreen-text">
-      るる
-    </div>
+    <canvas id = "rope-canvas"></canvas>
+
+    <script>
+      /* ================= 設定 ================= */
+      const RU_SIZE_VMIN  = 12;     // 「る」の大きさ（画面の短い辺の何%か）
+      const RU_SIZE_MIN   = 40;     // 「る」の大きさの下限 [px]
+      const RU_SIZE_MAX   = 140;    // 「る」の大きさの上限 [px]
+      const ROPE_LENGTH   = 1.5;    // 「る」どうしをつなぐ紐の長さ（文字サイズの何倍か）
+      const ROPE_SEGMENTS = 10;     // 紐の分割数（多いほどなめらか）
+      const RU_WEIGHT     = 6;      // 紐の1点に対する「る」の重さ
+      const GRAVITY       = 2500;   // 重力の強さ [px/s²]
+      const AIR_DAMPING   = 0.998;  // 空気抵抗（1に近いほど長く揺れ続ける）
+      const BOUNCE        = 0.3;    // 壁・床での跳ね返り（0〜1）
+      const FRICTION      = 0.97;   // 床・壁でこすれたときに残る速さ（1計算ステップごと．小さいほど止まりやすい）
+      const ITERATIONS    = 20;     // 拘束を解く回数（多いほど紐が伸びにくく，「る」が歪みにくい）
+      const SUBSTEPS      = 4;      // 1フレームを何回に分けて計算するか
+      const MAX_PAIRS     = 20;     // 画面に出せる「る」のペアの最大数（超えたら古いものから消える）
+      const HITBOX_SCALE  = 0.8;    // 当たり判定の箱の大きさ（文字の大きさの何倍か）
+      const FONT_INTERVAL_MIN = 0.1;   // フォント切り替え間隔の最小 [秒]
+      const FONT_INTERVAL_MAX = 5.0;   // フォント切り替え間隔の最大 [秒]（0.1秒刻みで「る」ごとにランダムに決まる）
+
+      /* ================= フォント ================= */
+      const fonts = [
+        '"Yu Mincho", "游明朝", "YuMincho", serif',
+        '"Yu Gothic", "游ゴシック", "YuGothic", sans-serif',
+        '"MS Mincho", "ＭＳ 明朝", serif',
+        '"MS Gothic", "ＭＳ ゴシック", monospace',
+        '"Meiryo", "メイリオ", sans-serif',
+        '"BIZ UDPMincho", serif',
+        '"BIZ UDPGothic", sans-serif',
+        '"UD Digi Kyokasho N-R", "UD デジタル 教科書体 N-R", cursive',
+        '"Hiragino Mincho ProN", serif',
+        '"Hiragino Sans", "Hiragino Kaku Gothic ProN", sans-serif',
+        '"Hiragino Maru Gothic ProN", sans-serif',
+        '"Klee", cursive',
+        '"Noto Serif JP", serif',
+        '"Noto Sans JP", sans-serif',
+        'serif',
+        'sans-serif',
+        'monospace',
+        'cursive',
+        'fantasy'
+      ];
+
+      // exclude に含まれないフォントをランダムに選ぶ
+      function randomFont(exclude = []) {
+        let font;
+        do {
+          font = fonts[Math.floor(Math.random() * fonts.length)];
+        } while (exclude.includes(font));
+        return font;
+      }
+
+      // 0.1〜5.0秒（0.1秒刻み）からランダムに間隔を選ぶ [ミリ秒]
+      function randomFontInterval() {
+        const steps = Math.round((FONT_INTERVAL_MAX - FONT_INTERVAL_MIN) * 10);
+        return (FONT_INTERVAL_MIN + Math.floor(Math.random() * (steps + 1)) / 10) * 1000;
+      }
+
+      // それぞれの「る」が自分の間隔でフォントを切り替える（今のフォント・相方のフォントとは別のものにする）
+      function updateFonts(now) {
+        for (const pair of pairs) {
+          for (const [ru, partner] of [[pair.left, pair.right], [pair.right, pair.left]]) {
+            if (now < ru.nextFontChange) continue;
+            ru.font = randomFont([ru.font, partner.font]);
+            ru.el.style.fontFamily = ru.font;
+            ru.nextFontChange = now + ru.fontInterval;
+          }
+        }
+      }
+
+      /* ================= 物理演算（Verlet積分＋距離拘束） =================
+         「る」は四隅＋上辺の真ん中の5点を，お互いの距離が変わらないようにつないだ「箱」．
+         2つの「る」の上辺の真ん中どうしを，細かい点の列でできた紐でつなぐ．
+      */
+      const canvas = document.getElementById("rope-canvas");
+      const ctx = canvas.getContext("2d");
+
+      let points = [];        // { x, y, px, py, invMass }   px, py は1ステップ前の位置
+      let constraints = [];   // { a, b, length }            a, b は点そのもの
+      let pairs = [];         // { left, right, rope, points, constraints }
+      const grabs = new Map();   // pointerId → つかんでいる情報
+
+      function makePoint(x, y, invMass) {
+        return { x, y, px : x, py : y, invMass };
+      }
+
+      function link(list, a, b, length) {
+        list.push({ a, b, length : length ?? Math.hypot(b.x - a.x, b.y - a.y) });
+      }
+
+      // 中心 (cx, cy)，大きさ size の「る」を作る
+      function makeRu(cx, cy, size, pairPoints, pairConstraints) {
+        const box = size * HITBOX_SCALE;   // 当たり判定の箱は文字より少し小さくする
+        const h = box / 2;
+        const m = 1 / RU_WEIGHT / 5;
+        const tl = makePoint(cx - h, cy - h, m);
+        const tr = makePoint(cx + h, cy - h, m);
+        const br = makePoint(cx + h, cy + h, m);
+        const bl = makePoint(cx - h, cy + h, m);
+        const tc = makePoint(cx,     cy - h, m);   // 紐をつなぐ場所
+        const all = [tl, tr, br, bl, tc];
+        // すべての点どうしをつないで形が崩れないようにする
+        for (let i = 0; i < all.length; i++) {
+          for (let j = i + 1; j < all.length; j++) {
+            link(pairConstraints, all[i], all[j]);
+          }
+        }
+        pairPoints.push(...all);
+
+        const el = document.createElement("span");
+        el.className = "ru";
+        el.textContent = "る";
+        el.style.fontSize = `${size}px`;
+        el.style.width = `${size}px`;
+        el.style.height = `${size}px`;
+        document.body.appendChild(el);
+
+        return {
+          el, size, box, tl, tr, br, bl, tc, corners : [tl, tr, br, bl], all,
+          font : null,
+          fontInterval : randomFontInterval(),
+          nextFontChange : 0
+        };
+      }
+
+      // x の真上（画面の外）から，紐でつながった「る」のペアを落とす
+      function spawnPair(x) {
+        const size = Math.min(Math.max(Math.min(window.innerWidth, window.innerHeight) * RU_SIZE_VMIN / 100, RU_SIZE_MIN), RU_SIZE_MAX);
+        const ropeLength = size * ROPE_LENGTH;
+        const spread = ropeLength * 0.8;   // 少したるませておく
+        const margin = spread / 2 + size;
+        x = Math.min(Math.max(x, margin), window.innerWidth - margin);
+        const y = -size * 1.5;
+
+        const pairPoints = [];
+        const pairConstraints = [];
+        const left = makeRu(x - spread / 2, y, size, pairPoints, pairConstraints);
+        const right = makeRu(x + spread / 2, y, size, pairPoints, pairConstraints);
+
+        // 紐
+        const rope = [left.tc];
+        const seg = ropeLength / ROPE_SEGMENTS;
+        for (let i = 1; i < ROPE_SEGMENTS; i++) {
+          const t = i / ROPE_SEGMENTS;
+          const p = makePoint(left.tc.x + (right.tc.x - left.tc.x) * t, left.tc.y, 1);
+          pairPoints.push(p);
+          rope.push(p);
+        }
+        rope.push(right.tc);
+        for (let i = 1; i < rope.length; i++) {
+          link(pairConstraints, rope[i - 1], rope[i], seg);
+        }
+
+        // 少しだけ回転させながら落とす
+        for (const p of left.all)  p.px += (Math.random() - 0.5) * 4;
+        for (const p of right.all) p.px += (Math.random() - 0.5) * 4;
+
+        const pair = { left, right, rope, points : pairPoints, constraints : pairConstraints };
+        pairs.push(pair);
+        points.push(...pairPoints);
+        constraints.push(...pairConstraints);
+
+        // 最初のフォント（左右は別のもの）
+        const now = performance.now();
+        left.font = randomFont();
+        right.font = randomFont([left.font]);
+        for (const ru of [left, right]) {
+          ru.el.style.fontFamily = ru.font;
+          ru.nextFontChange = now + ru.fontInterval;
+        }
+
+        if (pairs.length > MAX_PAIRS) removePair(pairs[0]);
+      }
+
+      function removePair(pair) {
+        const ps = new Set(pair.points);
+        const cs = new Set(pair.constraints);
+        points = points.filter((p) => !ps.has(p));
+        constraints = constraints.filter((c) => !cs.has(c));
+        pairs = pairs.filter((q) => q !== pair);
+        pair.left.el.remove();
+        pair.right.el.remove();
+        for (const [id, g] of grabs) {
+          if (ps.has(g.point)) grabs.delete(id);
+        }
+      }
+
+      /* ---- 「る」の位置・向き ---- */
+      function ruCenter(ru) {
+        return {
+          x : (ru.tl.x + ru.tr.x + ru.br.x + ru.bl.x) / 4,
+          y : (ru.tl.y + ru.tr.y + ru.br.y + ru.bl.y) / 4
+        };
+      }
+
+      function ruAngle(ru) {
+        return Math.atan2(ru.tr.y - ru.tl.y, ru.tr.x - ru.tl.x);
+      }
+
+      // 画面上の点 (x, y) が「る」の上にあるか
+      function hitRu(ru, x, y, extra) {
+        const c = ruCenter(ru);
+        const a = -ruAngle(ru);
+        const dx = x - c.x;
+        const dy = y - c.y;
+        const lx = dx * Math.cos(a) - dy * Math.sin(a);
+        const ly = dx * Math.sin(a) + dy * Math.cos(a);
+        const h = ru.size / 2 + extra;
+        return Math.abs(lx) <= h && Math.abs(ly) <= h;
+      }
+
+      /* ---- クリック / タップ ---- */
+      window.addEventListener("pointerdown", (e) => {
+        const extra = e.pointerType === "touch" ? 12 : 0;   // 指は少し広めに判定する
+
+        // 手前（新しい）ものから順に，つかめる「る」を探す
+        for (let i = pairs.length - 1; i >= 0; i--) {
+          for (const ru of [pairs[i].right, pairs[i].left]) {
+            if (!hitRu(ru, e.clientX, e.clientY, extra)) continue;
+            // いちばん近い点をつかむ
+            let nearest = ru.all[0];
+            for (const p of ru.all) {
+              if (Math.hypot(p.x - e.clientX, p.y - e.clientY) < Math.hypot(nearest.x - e.clientX, nearest.y - e.clientY)) {
+                nearest = p;
+              }
+            }
+            grabs.set(e.pointerId, {
+              point : nearest,
+              invMass : nearest.invMass,
+              offset : { x : nearest.x - e.clientX, y : nearest.y - e.clientY },
+              pointer : { x : e.clientX, y : e.clientY },
+              from : { x : nearest.x, y : nearest.y }
+            });
+            nearest.invMass = 0;   // つかんでいる間は手で動かす
+            return;
+          }
+        }
+
+        // 何もないところなら，新しいペアを落とす
+        spawnPair(e.clientX);
+      });
+
+      window.addEventListener("pointermove", (e) => {
+        const g = grabs.get(e.pointerId);
+        if (g) g.pointer = { x : e.clientX, y : e.clientY };
+      });
+
+      function release(e) {
+        const g = grabs.get(e.pointerId);
+        if (!g) return;
+        g.point.invMass = g.invMass;   // 離すと，そのときの勢いのまま飛んでいく
+        grabs.delete(e.pointerId);
+      }
+      window.addEventListener("pointerup", release);
+      window.addEventListener("pointercancel", release);
+
+      /* ---- 「る」どうしの衝突 ----
+         「る」A の点（四隅＋上辺の真ん中）が「る」B の箱の中に入り込んでいたら，
+         B のいちばん近い辺から外へ押し出す．押し返しは B のその辺の両端に配分するので，B も回転する．
+      */
+      function ruFrame(ru) {
+        const c = ruCenter(ru);
+        const ex = ru.tr.x - ru.tl.x;
+        const ey = ru.tr.y - ru.tl.y;
+        const len = Math.hypot(ex, ey) || 0.0001;
+        const ux = { x : ex / len, y : ey / len };   // 「る」の右向き
+        const uy = { x : -ux.y, y : ux.x };          // 「る」の下向き
+        return { ru, c, ux, uy, h : ru.box / 2 };
+      }
+
+      function pushPointOutOfBox(p, f) {
+        const dx = p.x - f.c.x;
+        const dy = p.y - f.c.y;
+        const lx = dx * f.ux.x + dy * f.ux.y;
+        const ly = dx * f.uy.x + dy * f.uy.y;
+        const h = f.h;
+        if (Math.abs(lx) >= h || Math.abs(ly) >= h) return;
+
+        // いちばん浅い辺を探す（そこから押し出す）
+        const ru = f.ru;
+        let depth = h - lx, nx = f.ux.x, ny = f.ux.y, e1 = ru.tr, e2 = ru.br, t = (ly + h) / (2 * h);   // 右
+        if (h + lx < depth) { depth = h + lx; nx = -f.ux.x; ny = -f.ux.y; e1 = ru.tl; e2 = ru.bl; t = (ly + h) / (2 * h); }   // 左
+        if (h - ly < depth) { depth = h - ly; nx = f.uy.x;  ny = f.uy.y;  e1 = ru.bl; e2 = ru.br; t = (lx + h) / (2 * h); }   // 下
+        if (h + ly < depth) { depth = h + ly; nx = -f.uy.x; ny = -f.uy.y; e1 = ru.tl; e2 = ru.tr; t = (lx + h) / (2 * h); }   // 上
+
+        const wp = p.invMass;
+        const we = (e1.invMass + e2.invMass) / 2;
+        const w = wp + we;
+        if (w === 0) return;
+
+        // 点は外へ，辺は内側へ（重さに応じて分ける）
+        const pMove = depth * wp / w;
+        const eMove = depth * we / w;
+        p.x += nx * pMove;
+        p.y += ny * pMove;
+
+        const lambda = 1 / (t * t + (1 - t) * (1 - t));
+        const m1 = e1.invMass > 0 ? eMove * (1 - t) * lambda : 0;
+        const m2 = e2.invMass > 0 ? eMove * t * lambda : 0;
+        e1.x -= nx * m1;
+        e1.y -= ny * m1;
+        e2.x -= nx * m2;
+        e2.y -= ny * m2;
+      }
+
+      function collideRus() {
+        const frames = [];
+        for (const pair of pairs) {
+          frames.push(ruFrame(pair.left), ruFrame(pair.right));
+        }
+        for (let i = 0; i < frames.length; i++) {
+          for (let j = i + 1; j < frames.length; j++) {
+            const a = frames[i];
+            const b = frames[j];
+            // 中心どうしが十分離れていたらぶつかりようがないので飛ばす
+            const reach = (a.h + b.h) * Math.SQRT2;
+            if (Math.abs(a.c.x - b.c.x) > reach || Math.abs(a.c.y - b.c.y) > reach) continue;
+            for (const p of a.ru.all) pushPointOutOfBox(p, b);
+            for (const p of b.ru.all) pushPointOutOfBox(p, a);
+          }
+        }
+      }
+
+      /* ---- シミュレーション ---- */
+      function simulate(dt, t) {
+        // つかんでいる点を，ポインターの位置へ少しずつ動かす（t = 0〜1）
+        for (const g of grabs.values()) {
+          const p = g.point;
+          p.px = p.x;
+          p.py = p.y;
+          p.x = g.from.x + (g.pointer.x + g.offset.x - g.from.x) * t;
+          p.y = g.from.y + (g.pointer.y + g.offset.y - g.from.y) * t;
+        }
+
+        // 慣性＋重力で動かす
+        for (const p of points) {
+          if (p.invMass === 0) continue;
+          const vx = (p.x - p.px) * AIR_DAMPING;
+          const vy = (p.y - p.py) * AIR_DAMPING;
+          p.px = p.x;
+          p.py = p.y;
+          p.x += vx;
+          p.y += vy + GRAVITY * dt * dt;
+        }
+
+        const W = window.innerWidth;
+        const H = window.innerHeight;
+
+        for (let k = 0; k < ITERATIONS; k++) {
+          // 紐・「る」の形を保つ
+          for (const c of constraints) {
+            const a = c.a;
+            const b = c.b;
+            const w = a.invMass + b.invMass;
+            if (w === 0) continue;
+            const dx = b.x - a.x;
+            const dy = b.y - a.y;
+            const dist = Math.hypot(dx, dy) || 0.0001;
+            const diff = (dist - c.length) / dist / w;
+            a.x += dx * diff * a.invMass;
+            a.y += dy * diff * a.invMass;
+            b.x -= dx * diff * b.invMass;
+            b.y -= dy * diff * b.invMass;
+          }
+
+          // 「る」どうしの衝突
+          collideRus();
+
+          // 左右の壁と床からはみ出さないようにする（上は開けておく：上から落ちてくるため）
+          for (const p of points) {
+            if (p.invMass === 0) continue;
+            if (p.y > H) p.y = H;
+            if (p.x < 0) p.x = 0;
+            if (p.x > W) p.x = W;
+          }
+        }
+
+        // 壁・床に触れている点の跳ね返りと摩擦（速さ = 今の位置 − 1ステップ前の位置）
+        for (const p of points) {
+          if (p.invMass === 0) continue;
+          const vx = p.x - p.px;
+          const vy = p.y - p.py;
+          if (p.y >= H) {
+            p.px = p.x - vx * FRICTION;
+            if (vy > 0) p.py = p.y + vy * BOUNCE;
+          }
+          if (p.x <= 0 || p.x >= W) {
+            p.py = p.y - vy * FRICTION;
+            if ((p.x <= 0 && vx < 0) || (p.x >= W && vx > 0)) p.px = p.x + vx * BOUNCE;
+          }
+        }
+      }
+
+      /* ---- 描画 ---- */
+      function resizeCanvas() {
+        const dpr = window.devicePixelRatio || 1;
+        canvas.width = window.innerWidth * dpr;
+        canvas.height = window.innerHeight * dpr;
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      }
+      window.addEventListener("resize", resizeCanvas);
+
+      function placeRu(ru) {
+        const c = ruCenter(ru);
+        ru.el.style.transform =
+          `translate(${c.x - ru.size / 2}px, ${c.y - ru.size / 2}px) rotate(${ruAngle(ru)}rad)`;
+      }
+
+      function draw() {
+        ctx.clearRect(0, 0, window.innerWidth, window.innerHeight);
+        ctx.strokeStyle = getComputedStyle(document.body).color;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+        for (const pair of pairs) {
+          ctx.lineWidth = Math.max(1.5, pair.left.size / 40);
+          ctx.beginPath();
+          ctx.moveTo(pair.rope[0].x, pair.rope[0].y);
+          for (let i = 1; i < pair.rope.length; i++) {
+            ctx.lineTo(pair.rope[i].x, pair.rope[i].y);
+          }
+          ctx.stroke();
+          placeRu(pair.left);
+          placeRu(pair.right);
+        }
+      }
+
+      let last = performance.now();
+
+      function frame(now) {
+        const elapsed = Math.min((now - last) / 1000, 1 / 30);   // タブ復帰時などに飛ばないよう上限をつける
+        last = now;
+        const dt = elapsed / SUBSTEPS;
+
+        for (const g of grabs.values()) {
+          g.from = { x : g.point.x, y : g.point.y };
+        }
+        for (let i = 1; i <= SUBSTEPS; i++) simulate(dt, i / SUBSTEPS);
+
+        updateFonts(now);
+        draw();
+        requestAnimationFrame(frame);
+      }
+
+      resizeCanvas();
+      requestAnimationFrame(frame);
+    </script>
   </body>
 </html>
